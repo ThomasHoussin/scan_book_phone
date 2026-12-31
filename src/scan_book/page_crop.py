@@ -21,6 +21,11 @@ BORDER = 0.045
 # Median brightness of the page, out of 255. On a real book: 95 to 116 for a dark cover, a colour
 # plate and white text on black, 177 to 192 for the other pages.
 DARK_PAGE = 145
+# Thickness of a dark block, as a share of the page height. On a real book, the black and white
+# conversion lost words in blocks of 8 % and more; lines of text and thin friezes are below.
+DARK_BLOCK = 0.075
+# Height of the page when looking for blocks: a blur of 7 pixels, 5 mm on A4, then erases the text.
+BLOCK_SCALE = 400
 
 
 def page_corners(image: np.ndarray) -> np.ndarray | None:
@@ -62,11 +67,23 @@ def crop_to_page(image: np.ndarray, corners: np.ndarray) -> np.ndarray:
     )
 
 
-def is_dark(page: np.ndarray) -> bool:
-    """Whether the background of the page is dark, from its centre: the edges can show the table."""
-    height, width = page.shape[:2]
-    centre = page[height // 10 : -height // 10, width // 10 : -width // 10]
-    return float(np.median(cv2.cvtColor(centre, cv2.COLOR_BGR2GRAY))) < DARK_PAGE
+def has_dark_area(page: np.ndarray) -> bool:
+    """Whether the page is dark, or holds a dark block such as white text on black or a drawing.
+
+    Only the centre is read: the edges can show the table or a finger.
+    """
+    grey = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
+    width = round(grey.shape[1] * BLOCK_SCALE / grey.shape[0])
+    grey = cv2.resize(grey, (width, BLOCK_SCALE), interpolation=cv2.INTER_AREA)
+    centre = grey[BLOCK_SCALE // 10 : -BLOCK_SCALE // 10, width // 10 : -width // 10]
+    if np.median(centre) < DARK_PAGE:
+        return True
+    paper = np.percentile(centre, 80)
+    dark = (cv2.medianBlur(centre, 7) < paper / 2).astype(np.uint8)
+    # A light frame, so that a block touching the edge is measured whole.
+    dark = cv2.copyMakeBorder(dark, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    thickness = 2 * cv2.distanceTransform(dark, cv2.DIST_C, 3).max()
+    return bool(thickness >= DARK_BLOCK * BLOCK_SCALE)
 
 
 def _sides(corners: np.ndarray) -> list[float]:

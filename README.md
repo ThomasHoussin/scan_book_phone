@@ -77,7 +77,7 @@ Without `--profile`, the profile is chosen from the shape of the photos. It is d
 | Photos | Curved pages | Flat pages |
 |---|---|---|
 | Two pages per photo | `book_curved_x2` (default for landscape photos) | `book_flat_x2` |
-| One page per photo | `book_curved_x1` (default for portrait photos) | `book_flat_x1` |
+| One page per photo | `book_curved_x1` (can cut text, see Limits) | `book_flat_x1` (default for portrait photos) |
 | Loose sheets | | `sheet_flat_x1` |
 
 `book_curved_joint` is another straightening method for two-page photos, worth trying if lines stay curved.
@@ -88,7 +88,8 @@ Without `--profile`, the profile is chosen from the shape of the photos. It is d
 2. Turns sideways and upside-down photos upright, from the direction of the text.
 3. With one page per photo, crops the photo to the edges of the paper.
 4. Estimates the DPI from the size of the letters. iPhones always write 72 dpi, which would throw the processing off.
-5. Runs Aglaïa: splitting two-page photos, straightening, curve correction, black and white.
+5. Runs Aglaïa: splitting two-page photos, straightening, curve correction (curved page profiles only), black and white.
+   Pages with a dark area stay in colour.
 6. Lists the photos with a page missing from the book.
 
 ## Limits
@@ -98,13 +99,14 @@ Without `--profile`, the profile is chosen from the shape of the photos. It is d
   book, and decorative borders and page numbers can be cut. The photos with a missing page are listed at the end. With one
   page per photo, the whole page is kept.
 - **Page edges not found** (page filling the whole photo, background of the same colour): the photo is kept whole, and its
-  name is displayed. If it was tilted by more than 5°, the page can stay crooked. Leave the table visible all around the
+  name is displayed. If it was tilted by more than 5°, or stays in colour, the page can stay crooked. Leave the table visible all around the
   page: without it, a printed frame can be taken for the edge of the paper, and the rest is cut.
-- **Dark pages in black and white** (cover, white text on black): with one page per photo, they are inverted to keep the
-  text readable, and their names are displayed. A dark illustration then looks like a negative. With two pages per photo,
-  their text can be lost. Use `--color` to keep them as they are.
+- **Dark pages in black and white**: with one page per photo, a page that is dark or holds a
+  dark block (white text on black, drawing) is kept as a colour photo, and its name is displayed. These pages make the
+  PDF larger. With two pages per photo, their text can be lost: use `--color`.
 - **Blank page in black and white**: it can fill up with small dots.
-- **Strongly curved page**: what is printed less than 5 mm from the edge of the paper can be cut.
+- **Curved pages, one page per photo**: lines stay slightly curved near the binding. `--profile book_curved_x1` flattens
+  them, but it can cut the first letters of the lines: on a real book of 161 pages, about 20 were affected.
 - **Fingers**: those holding the page stay visible.
 - **Page order**: this is the alphabetical order of the files. Rename the photos if the series goes from `IMG_9999` to
   `IMG_0001`, or if the numbers have different lengths (`10.jpg` comes before `2.jpg`).

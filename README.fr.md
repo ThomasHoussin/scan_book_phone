@@ -75,7 +75,7 @@ Sans `--profile`, le profil est choisi d'après la forme des photos. Il est affi
 | Photos | Pages courbées | Pages à plat |
 |---|---|---|
 | Deux pages par photo | `book_curved_x2` (par défaut si les photos sont en largeur) | `book_flat_x2` |
-| Une page par photo | `book_curved_x1` (par défaut si les photos sont en hauteur) | `book_flat_x1` |
+| Une page par photo | `book_curved_x1` (peut couper du texte, voir Limites) | `book_flat_x1` (par défaut si les photos sont en hauteur) |
 | Feuilles volantes | | `sheet_flat_x1` |
 
 `book_curved_joint` est une autre méthode de redressement pour les doubles pages, à essayer si les lignes restent courbes.
@@ -86,7 +86,8 @@ Sans `--profile`, le profil est choisi d'après la forme des photos. Il est affi
 2. Remet à l'endroit les photos couchées ou à l'envers, d'après le sens du texte.
 3. S'il y a une page par photo, recadre la photo sur les bords du papier.
 4. Estime le DPI d'après la taille des lettres. L'iPhone inscrit toujours 72 dpi, ce qui fausserait le traitement.
-5. Lance Aglaïa : séparation des doubles pages, redressement, correction de la courbure, noir et blanc.
+5. Lance Aglaïa : séparation des doubles pages, redressement, correction de la courbure (profils « pages courbées » seulement), noir et blanc.
+   Les pages avec une zone sombre restent en couleur.
 6. Signale les photos dont une page manque dans le livre.
 
 ## Limites
@@ -96,13 +97,15 @@ Sans `--profile`, le profil est choisi d'après la forme des photos. Il est affi
   absentes du livre, et les frises et numéros de page peuvent être coupés. Les photos dont une page manque sont affichées
   à la fin. Avec une page par photo, toute la page est gardée.
 - **Bords de page introuvables** (page qui remplit toute la photo, fond de la même couleur) : la photo est gardée entière,
-  et son nom est affiché. Si elle était penchée de plus de 5°, la page peut rester de travers. Laisser voir la table tout
+  et son nom est affiché. Si elle était penchée de plus de 5°, ou si elle reste en couleur, la page peut rester de travers. Laisser voir la table tout
   autour de la page : sans elle, un cadre imprimé peut être pris pour le bord du papier, et le reste est coupé.
-- **Pages sombres en noir et blanc** (couverture, texte blanc sur fond noir) : avec une page par photo, elles sont
-  inversées pour garder le texte lisible, et leur nom est affiché. Une illustration sombre ressemble alors à un négatif.
-  Avec deux pages par photo, leur texte peut être perdu. Utiliser `--color` pour les garder telles quelles.
+- **Pages sombres en noir et blanc** : avec une page par photo, une page sombre ou qui contient un bloc sombre
+  (texte blanc sur fond noir, dessin) est gardée en photo couleur, et son nom est affiché. Ces pages alourdissent le PDF.
+  Avec deux pages par photo, leur texte peut être perdu : utiliser `--color`.
 - **Page blanche en noir et blanc** : elle peut se remplir de petits points.
-- **Page très courbée** : ce qui est imprimé à moins de 5 mm du bord du papier peut être coupé.
+- **Pages courbées, une page par photo** : les lignes restent un peu courbes près de la reliure. `--profile book_curved_x1`
+  les aplatit, mais peut couper les premières lettres des lignes : sur un vrai livre de 161 pages, une vingtaine étaient
+  touchées.
 - **Doigts** : ceux qui tiennent la page restent visibles.
 - **Ordre des pages** : c'est l'ordre alphabétique des fichiers. Renommer les photos si la série passe de `IMG_9999` à
   `IMG_0001`, ou si les numéros n'ont pas la même longueur (`10.jpg` passe avant `2.jpg`).

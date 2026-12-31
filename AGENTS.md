@@ -41,7 +41,8 @@ uv run ruff format             # Format
 - **Aglaïa is pinned to an exact version** because we import its internals (`setup_cli`, `pdf_dpi`, `app_data`, `storage`). When bumping it, check each of these imports and make a real book before committing.
 - **Aglaïa does the page processing**: do not reimplement a step it already has. This project only covers what it lacks for iPhone photos (HEIC, wrong orientation, cropping to the paper, wrong DPI tag, first-run setup).
 - **No text extraction**: the PDF holds images only. The text is extracted by a separate, tested pipeline; a second, poorer text layer would mislead tools that reuse the text found in a PDF.
-- **A photo of a single page is cropped to the paper, and Aglaïa's `PageDetector` step is removed**: that step finds a page by its text and cuts the borders, page numbers and illustrations around it.
+- **A photo of a single page is cropped to the paper, and Aglaïa's `PageDetector` step is removed**: that step finds a page by its text and cuts the borders, page numbers and illustrations around it. The default profile does not dewarp either, because `PageDewarper` cuts the first letters of the lines near the binding.
+- **A page with a dark area stays in colour**: black and white loses white text on black, whatever the thresholds. Aglaïa can only skip a step on a page already in a project, hence the second run in `redo_in_color()`.
 - **The processing runs in a subprocess** (`python -m aglaia run`), called with a list of arguments and never through a shell.
 - **DPI is the master parameter**: every Aglaïa step measures in millimetres. iPhone photos carry a meaningless 72 dpi tag, so always pass `force:N`.
 - **A book is built in a temporary directory, then moved to `livres/`**: a failed run must leave an existing book untouched.

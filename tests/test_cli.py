@@ -104,6 +104,7 @@ def tools(tmp_path, monkeypatch) -> FakeTools:
     monkeypatch.setattr(cli, "configure_aglaia", lambda: None)
     monkeypatch.setattr(cli, "text_line_angles", lambda image: [0.0] * 3)
     monkeypatch.setattr(cli, "page_corners", lambda image: None)
+    monkeypatch.setattr(cli, "has_dark_area", lambda image: False)
     monkeypatch.setattr(cli.subprocess, "run", fake.run)
     return fake
 
@@ -179,7 +180,7 @@ LANDSCAPE, PORTRAIT = (60, 40), (40, 60)
 @pytest.mark.parametrize(
     ("sizes", "profile"),
     [
-        ([PORTRAIT, PORTRAIT, LANDSCAPE], "book_curved_x1"),
+        ([PORTRAIT, PORTRAIT, LANDSCAPE], "book_flat_x1"),
         ([PORTRAIT, LANDSCAPE], "book_curved_x2"),
         ([PORTRAIT, LANDSCAPE, LANDSCAPE], "book_curved_x2"),
     ],
@@ -196,9 +197,9 @@ def test_one_page_profile_needs_a_majority_of_portrait_photos(tmp_path, sizes, p
 @pytest.mark.parametrize(
     ("orientation", "stored", "profile"),
     [
-        (6, LANDSCAPE, "book_curved_x1"),
+        (6, LANDSCAPE, "book_flat_x1"),
         (8, PORTRAIT, "book_curved_x2"),
-        (3, PORTRAIT, "book_curved_x1"),  # a half turn: still portrait
+        (3, PORTRAIT, "book_flat_x1"),  # a half turn: still portrait
     ],
 )
 def test_profile_follows_the_photo_as_displayed(tmp_path, orientation, stored, profile):
@@ -219,7 +220,7 @@ def test_profile_is_chosen_after_the_photos_are_turned_upright(tools, photos_dir
 
     cli.main([str(photos_dir)])
 
-    assert tools.profile["name"] == "book_curved_x1"
+    assert tools.profile["name"] == "book_flat_x1"
 
 
 @pytest.mark.parametrize("name", ["book_curved_x1", "sheet_flat_x1", "book_curved_x2"])
@@ -227,9 +228,10 @@ def test_profile_is_chosen_after_the_photos_are_turned_upright(tools, photos_dir
 def test_written_profile_changes_only_the_color_and_single_page_steps(tmp_path, name, color):
     expected = yaml.safe_load(cli.bundled_profile(name).read_text(encoding="utf-8"))
     if name.endswith("_x1"):
-        # The photo is cropped to the paper already.
+        # The photo is cropped to the paper already, and Aglaïa misreads the tilt of colour images.
+        removed = ["PageDetector", "Binarizer", "SkewFinder"] if color else ["PageDetector"]
         expected["pipeline"] = [
-            step for step in expected["pipeline"] if step["processor"] != "PageDetector"
+            step for step in expected["pipeline"] if step["processor"] not in removed
         ]
     for step in expected["pipeline"]:
         if step["processor"] == "SkewFinder" and name.endswith("_x1"):
@@ -461,34 +463,100 @@ def test_single_pages_are_cropped_after_the_dpi_is_chosen(tools, photos_dir, mon
     assert "photos gardées entières : IMG_2\n" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("edges_found", [True, False])
-def test_dark_single_pages_are_inverted_and_named(
-    tools, photos_dir, monkeypatch, capsys, edges_found
-):
-    for name, grey in [("IMG_1.jpg", 60), ("IMG_2.jpg", 200)]:
+@pytest.fixture
+def redone(monkeypatch) -> list[tuple[str, list[str]]]:
+    """Projects processed again in colour, with the pages asked for. Dark means below 100 here."""
+    calls = []
+
+    def redo(project: Path, profile: Path, pages: list[str]) -> int:
+        assert project.exists()
+        assert profile.exists()
+        calls.append((project.name, pages))
+        return 3
+
+    monkeypatch.setattr(cli, "has_dark_area", lambda image: image.mean() < 100)
+    monkeypatch.setattr(cli, "redo_in_color", redo)
+    return calls
+
+
+def test_dark_single_pages_are_kept_in_color_and_named(tools, photos_dir, redone, capsys):
+    for name, grey in [("IMG_1.jpg", 60), ("IMG_2.jpg", 200), ("IMG_3.jpg", 60)]:
         make_photo(photos_dir / name, grey, width=400, height=600)
-    before = read_files(photos_dir)
-    page = np.float32([[50, 100], [350, 100], [350, 500], [50, 500]]) if edges_found else None
-    monkeypatch.setattr(cli, "page_corners", lambda image: page)
 
-    cli.main([str(photos_dir)])
+    code = cli.main([str(photos_dir), "--name", "livre"])
 
-    dark, light = tools.images
-    assert dark[dark.shape[0] // 2, dark.shape[1] // 2] == pytest.approx(195, abs=2)
-    assert light[light.shape[0] // 2, light.shape[1] // 2] == pytest.approx(200, abs=2)
-    if edges_found:
-        assert dark[2, 2] == 255  # the border added around the page stays white
-    assert read_files(photos_dir) == before
-    assert "pages sombres, inversées pour garder le texte : IMG_1\n" in capsys.readouterr().out
+    assert redone == [("livre.agl", ["IMG_1", "IMG_3"])]
+    assert code == 3
+    assert "gardées en photo couleur : IMG_1, IMG_3\n" in capsys.readouterr().out
 
 
-def test_dark_pages_are_left_as_they_are_in_color(tools, photos_dir, capsys):
+@pytest.mark.parametrize(
+    ("size", "grey", "options"),
+    [
+        ((400, 600), 200, []),  # nothing dark
+        ((400, 600), 60, ["--color"]),  # everything is in colour already
+        ((600, 400), 60, []),  # two pages per photo
+    ],
+)
+def test_book_is_not_processed_twice_without_need(tools, photos_dir, redone, size, grey, options):
+    make_photo(photos_dir / "IMG_1.jpg", grey, *size)
+
+    assert cli.main([str(photos_dir), *options]) == 0
+
+    assert redone == []
+
+
+def test_dark_pages_are_not_redone_when_aglaia_made_no_project(tools, photos_dir, redone):
     make_photo(photos_dir / "IMG_1.jpg", 60, width=400, height=600)
+    tools.produces_book = False
 
-    cli.main([str(photos_dir), "--color"])
+    with pytest.raises(SystemExit, match="n'a pas produit le livre"):
+        cli.main([str(photos_dir)])
 
-    assert tools.images[0].mean() == pytest.approx(60, abs=2)
-    assert "sombres" not in capsys.readouterr().out
+    assert redone == []
+
+
+def test_only_the_dark_pages_lose_their_result_and_skip_the_black_and_white_steps(
+    tmp_path, monkeypatch
+):
+    from aglaia.storage import StepOverrideRepo, open_db
+
+    project = tmp_path / "livre.agl"
+    connection = open_db(project)
+    connection.execute("PRAGMA foreign_keys = OFF")
+    for i in (1, 2):
+        connection.execute(
+            "INSERT INTO scans (id, idx, source, source_ref, pipeline_version_id, created_at)"
+            " VALUES (?, ?, 'import', ?, 1, '')",
+            (i, i, f"/tmp/IMG_{i}.jpg"),
+        )
+        connection.execute(
+            "INSERT INTO branches VALUES (?, ?, '', 1, 1, '', '', NULL)",
+            (i, i),
+        )
+    connection.close()
+    profile = cli.write_profile("book_flat_x1", False, tmp_path)
+    commands = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 4)
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+    assert cli.redo_in_color(project, profile, ["IMG_2"]) == 4
+
+    connection = open_db(project)
+    left = [row["scan_id"] for row in connection.execute("SELECT scan_id FROM branches")]
+    skipped = {i: StepOverrideRepo(connection).map_for_scan(i) for i in (1, 2)}
+    connection.close()
+    assert left == [1]
+    assert skipped[1] == set()
+    steps = yaml.safe_load(profile.read_text(encoding="utf-8"))["pipeline"]
+    names = {steps[index - 1]["processor"] for _, index in skipped[2]}
+    assert names == {"Binarizer", "SkewFinder"}
+    assert len(skipped[2]) == 3  # SkewFinder is there twice
+    assert commands[0][4] == str(project)
 
 
 def test_two_page_photos_are_not_cropped(tools, photos_dir, monkeypatch):

@@ -19,7 +19,7 @@ import yaml
 from PIL import Image
 
 from scan_book.orientation import rotation_consensus, text_line_angles, turn_upright
-from scan_book.page_crop import crop_to_page, is_dark, page_corners
+from scan_book.page_crop import crop_to_page, has_dark_area, page_corners
 
 if TYPE_CHECKING:
     from aglaia.workers.pdf_dpi import DpiEstimate
@@ -46,10 +46,15 @@ MIN_DPI_CONFIDENCE = 0.3
 PLAUSIBLE_LONG_SIDE = (100, 700)
 
 SPREAD_PROFILE = "book_curved_x2"
-SINGLE_PAGE_PROFILE = "book_curved_x1"
+# Not book_curved_x1: on a real book, its dewarping cut the first letters of the lines near the
+# binding on about 20 pages out of 161. Slightly curved lines are better than lost text.
+SINGLE_PAGE_PROFILE = "book_flat_x1"
 # A page cropped to its edges is upright already. Aglaïa's default of 30 degrees lets it follow the
 # diagonals of an illustration.
 MAX_TILT = 5
+# Steps a cropped page does without when it stays in colour. SkewFinder misreads colour images: it
+# tilted an upright page by 3 degrees.
+BLACK_AND_WHITE_STEPS = ("Binarizer", "SkewFinder")
 JPEG_QUALITY = 95
 
 
@@ -232,26 +237,18 @@ def choose_profile(images: list[Path], requested: str | None) -> str:
     return profile
 
 
-def crop_photos(images: list[Path], out_dir: Path, color: bool) -> list[Path]:
-    """Replace every photo of a single page by a copy cropped to the paper, written in out_dir.
-
-    The black and white conversion only reads dark ink on light paper: without --color, a dark page
-    is turned into its negative, or its text would be lost.
-    """
+def crop_photos(images: list[Path], out_dir: Path) -> list[Path]:
+    """Replace every photo of a single page by a copy cropped to the paper, written in out_dir."""
     print("Recadrage sur les bords des pages…")
-    cropped, whole, inverted = [], [], []
+    cropped, whole = [], []
     for path in images:
         image = cv2.imread(str(path))
         corners = page_corners(image)
-        page = image if corners is None else crop_to_page(image, corners)
         if corners is None:
             whole.append(path.stem)
-        if not color and is_dark(page):
-            inverted.append(path.stem)
-            # Inverted before the crop, which adds a border that must stay white.
-            page = 255 - image if corners is None else crop_to_page(255 - image, corners)
-        if page is not image:
+        else:
             path = out_dir / f"{path.stem}.jpg"
+            page = crop_to_page(image, corners)
             cv2.imwrite(str(path), page, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
         cropped.append(path)
     if whole:
@@ -259,9 +256,15 @@ def crop_photos(images: list[Path], out_dir: Path, color: bool) -> list[Path]:
             f"  bords introuvables, photos gardées entières : {', '.join(whole)}\n"
             f"  à vérifier dans le livre si elles étaient penchées de plus de {MAX_TILT}°"
         )
-    if inverted:
-        print(f"  pages sombres, inversées pour garder le texte : {', '.join(inverted)}")
     return cropped
+
+
+def find_dark_pages(images: list[Path]) -> list[str]:
+    """Pages to keep as photos: the black and white conversion loses white text on black."""
+    dark = [path.stem for path in images if has_dark_area(cv2.imread(str(path)))]
+    if dark:
+        print(f"Pages avec une zone sombre, gardées en photo couleur : {', '.join(dark)}")
+    return dark
 
 
 def dpi_from_format(image: Path, page_format: str, profile: str) -> float:
@@ -324,8 +327,9 @@ def write_profile(name: str, color: bool, out_dir: Path) -> Path:
     """
     definition = yaml.safe_load(bundled_profile(name).read_text(encoding="utf-8"))
     if pages_per_photo(name) == 1:
+        removed = ("PageDetector", *BLACK_AND_WHITE_STEPS) if color else ("PageDetector",)
         definition["pipeline"] = [
-            step for step in definition["pipeline"] if step["processor"] != "PageDetector"
+            step for step in definition["pipeline"] if step["processor"] not in removed
         ]
         for step in definition["pipeline"]:
             if step["processor"] == "SkewFinder":
@@ -343,6 +347,32 @@ def run_aglaia(images: list[Path], profile: Path, dpi: float, book: Path) -> int
     command += ["--pipeline", str(profile), "--input-dpi", f"force:{dpi:.0f}"]
     command += ["--export", "pdf"]
     command += ["--project-name", book.name, "--parent-dir", str(book.parent)]
+    return subprocess.run(command, check=False).returncode
+
+
+def redo_in_color(project: Path, profile: Path, pages: list[str]) -> int:
+    """Process these pages again without the black and white steps, then export the whole book.
+
+    Aglaïa can only skip a step on a page that is already in a project. When it opens a project, it
+    processes the pages that have no result.
+    """
+    from aglaia.storage import StepOverrideRepo, open_db
+
+    steps = yaml.safe_load(profile.read_text(encoding="utf-8"))["pipeline"]
+    # Aglaïa counts the steps from 1.
+    skipped = [i for i, step in enumerate(steps, 1) if step["processor"] in BLACK_AND_WHITE_STEPS]
+    connection = open_db(project)
+    try:
+        for scan in connection.execute("SELECT id, source_ref FROM scans").fetchall():
+            if Path(scan["source_ref"]).stem in pages:
+                for step in skipped:
+                    StepOverrideRepo(connection).set(scan["id"], "", step, True)
+                connection.execute("DELETE FROM branches WHERE scan_id = ?", (scan["id"],))
+        connection.commit()
+    finally:
+        connection.close()
+    command = [sys.executable, "-m", "aglaia", "run", str(project)]
+    command += ["--pipeline", str(profile), "--export", "pdf"]
     return subprocess.run(command, check=False).returncode
 
 
@@ -384,14 +414,19 @@ def main(argv: list[str] | None = None) -> int:
         images = straighten_photos(convert_heic(photos, work_dir), work_dir)
         profile = choose_profile(images, args.profile)
         dpi = choose_dpi(images, profile, args.dpi, args.format)
+        dark_pages = []
         if pages_per_photo(profile) == 1:
-            images = crop_photos(images, work_dir, args.color)
+            images = crop_photos(images, work_dir)
+            if not args.color:
+                dark_pages = find_dark_pages(images)
         profile_file = write_profile(profile, args.color, work_dir)
         # Built apart, then moved: a failed run leaves an existing book untouched, and Aglaïa
         # never appends to an old project, which would duplicate every page.
         build_dir = work_dir / "livre"
         code = run_aglaia(images, profile_file, dpi, build_dir / name)
         built = [build_dir / path.name for path in (project, pdf)]
+        if dark_pages and built[0].exists():
+            code = redo_in_color(built[0], profile_file, dark_pages)
         if not all(path.exists() for path in built):
             raise SystemExit(
                 f"\nAglaïa n'a pas produit le livre (code {code}), voir les messages ci-dessus."

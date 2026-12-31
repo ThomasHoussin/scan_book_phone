@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from scan_book.page_crop import crop_to_page, is_dark, page_corners
+from scan_book.page_crop import crop_to_page, has_dark_area, page_corners
 
 TABLE = (40, 45, 50)
 RED, GREEN, BLUE, YELLOW = (0, 0, 220), (0, 180, 0), (220, 0, 0), (0, 200, 220)
@@ -109,10 +109,33 @@ def test_logo_at_the_paper_edge_survives_the_rotation_by_aglaia(tilt):
     assert red.sum() == pytest.approx(4 * 40 * 40, rel=0.01)
 
 
-def test_page_is_dark_when_its_paper_is_whatever_the_ink_and_the_edges():
+def with_block(top: int, bottom: int) -> np.ndarray:
+    """A page of text with white text on a black block between these rows."""
     page = text_page(900, 1200)
-    on_dark_table = cv2.copyMakeBorder(page, 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=TABLE)
+    page[top:bottom, 150:750] = 20
+    for y in range(top + 10, bottom - 10, 30):
+        for x in range(170, 730, 14):
+            page[y : y + 10, x : x + 7] = 235
+    return page
 
-    assert is_dark(255 - page)
-    assert not is_dark(page)
-    assert not is_dark(on_dark_table)
+
+@pytest.mark.parametrize(
+    "page",
+    [255 - text_page(900, 1200), with_block(500, 700), with_block(700, 1200)],
+    ids=["whole page", "block", "block up to the edge"],
+)
+def test_page_with_a_dark_area_is_reported(page):
+    assert has_dark_area(page)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        text_page(900, 1200),
+        with_block(500, 550),
+        cv2.copyMakeBorder(text_page(900, 1200), 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=TABLE),
+    ],
+    ids=["text", "thin frieze", "dark table around"],
+)
+def test_text_friezes_and_the_table_are_not_dark_areas(page):
+    assert not has_dark_area(page)
