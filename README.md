@@ -1,85 +1,122 @@
-# scan_book_phone
+# Scan Book Phone
 
-Transforme les photos d'un livre prises à l'iPhone en un PDF cherchable et un fichier Markdown, avec une seule commande sur le Mac.
+**English** | [Français](README.fr.md)
 
-Le traitement des pages (découpe, redressement, correction de la courbure, noir et blanc, OCR) est fait par [Aglaïa](https://github.com/yb85/aglaia). Le script ajoute ce qui manque pour des photos d'iPhone : conversion HEIC, remise à l'endroit, choix du DPI et configuration d'Aglaïa. Tout s'exécute sur le Mac : aucune photo n'est envoyée en ligne.
+Photograph a book with an iPhone, run one command on a Mac, get a searchable PDF and the text in Markdown.
 
-## Installation
+The page processing is done by [Aglaïa](https://github.com/yb85/aglaia). This project adds what is missing to start from
+iPhone photos: HEIC conversion, turning photos upright, choosing the DPI, and automatic setup.
 
-Il faut un Mac et [uv](https://docs.astral.sh/uv/).
+Everything runs on the Mac: no photo is sent online.
+
+> **Project status**: the whole chain works on computer-generated pages. It has not been tried on photos of a real book
+> yet.
+
+The command prints its messages in French.
+
+## Requirements
+
+- A Mac (tested: Apple Silicon, macOS 27)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+## Getting started
+
+**1. Get the project**
 
 ```bash
-uv sync
+git clone https://github.com/ThomasHoussin/scan_book_phone.git
+cd scan_book_phone
 ```
 
-Aglaïa est installé dans `.venv/`, et ses données restent dans `.aglaia/` : rien n'est ajouté au reste du système. Au premier livre, le script télécharge un petit modèle de détection des pages (environ 5 Mo).
+**2. Photograph the book**
 
-## Utilisation
+Open book, two pages per photo, in order. The iPhone's default HEIC format is fine.
 
-Garde l'iPhone en HEIC, envoie les photos sur le Mac (AirDrop, par exemple) dans un dossier, puis :
+- The book almost fills the frame, with a small margin.
+- The light is even, with no phone shadow or glare.
+- The background around the book is plain and dark.
+
+**3. Send the photos to the Mac**, with AirDrop for example, and put them in a folder named after the book.
+
+**4. Run the command**
 
 ```bash
-uv run scan-book ~/Downloads/mon-livre
+uv run scan-book ~/Downloads/my-book --lang en-US
 ```
 
-Le résultat est dans `livres/mon-livre/` :
+The first run takes longer: it installs the dependencies (about 400 MB) and downloads the page detection model (about
+5 MB). Everything stays in the project folder.
 
-- `mon-livre.pdf` : les pages, avec le texte cherchable
-- `mon-livre.md` : le texte seul
-- `mon-livre.agl` : le projet Aglaïa, avec toutes les étapes
+**5. Open the result**, in `livres/my-book/`:
 
-Les photos d'origine ne sont jamais modifiées.
-
-### Options
-
-| Option | Effet |
+| File | Content |
 |---|---|
-| `--color` | Garde la couleur, pour un livre illustré. Par défaut : noir et blanc. |
-| `--name NOM` | Nom du livre. Par défaut : le nom du dossier. |
-| `--profile PROFIL` | Type de prise de vue, voir ci-dessous. Par défaut : `book_curved_x2`. |
-| `--format a4\|a5\|poche` | Calcule le DPI d'après le format d'une page, au lieu de l'estimer. |
-| `--dpi N` | Impose le DPI. |
-| `--lang CODES` | Langue du texte, par exemple `fr-FR+en-US`. Par défaut : `fr-FR`. |
-| `--force` | Refait de zéro un livre qui existe déjà. Les corrections faites à la main dans Aglaïa sont perdues. |
+| `my-book.pdf` | The straightened pages, with searchable text |
+| `my-book.md` | The text alone |
+| `my-book.agl` | The Aglaïa project, with every processing step |
 
-### Profils
+The original photos are never modified.
 
-| Profil | Photos |
+## Options
+
+| Option | Effect |
 |---|---|
-| `book_curved_x2` | Livre ouvert, deux pages par photo, pages courbées |
-| `book_curved_joint` | Comme le précédent, avec une autre méthode de redressement |
-| `book_flat_x2` | Livre ouvert, deux pages par photo, pages à plat |
-| `book_curved_x1` | Une page par photo, courbée |
-| `book_flat_x1` | Une page par photo, à plat |
-| `sheet_flat_x1` | Feuilles volantes |
+| `--color` | Keep colour (black and white by default) |
+| `--name "My book"` | Book name (folder name by default) |
+| `--lang fr-FR+en-US` | Language(s) of the text (`fr-FR` by default) |
+| `--profile book_flat_x2` | Type of photos, see below |
+| `--format a5` | Size of one page: `a4`, `a5` or `poche` (French paperback, 110 × 178 mm) |
+| `--dpi 300` | True resolution of the photos, if known |
+| `--force` | Rebuild an existing book from scratch; corrections made by hand in Aglaïa are lost |
 
-## Conseils de prise de vue
+Choose the profile that matches the photos:
 
-- Le livre doit remplir presque tout le cadre, avec une petite marge.
-- Lumière régulière, sans ombre du téléphone ni reflet.
-- Fond uni et sombre autour du livre.
-- Photographie les pages dans l'ordre.
+| Photos | Curved pages | Flat pages |
+|---|---|---|
+| Open book, two pages per photo | `book_curved_x2` (default) | `book_flat_x2` |
+| One book page per photo | `book_curved_x1` | `book_flat_x1` |
+| Loose sheets | | `sheet_flat_x1` |
 
-## Si le résultat est mauvais
+`book_curved_joint` is another straightening method for the default case, worth trying if lines stay curved.
 
-**Vérifie d'abord le DPI**, affiché au début du traitement. Toutes les corrections en dépendent. Par défaut, il est estimé d'après la taille des lettres, à 20 % près. Lettres cassées, taches ou pages déformées : relance avec `--force` et `--format` ou `--dpi`.
+## What the command does
 
-**Sens des photos** : une photo couchée ou à l'envers est remise à l'endroit d'après son texte. Une photo avec trop peu de texte est laissée telle quelle, et son nom est affiché.
+1. Converts HEIC photos to JPEG, in a temporary folder.
+2. Turns sideways and upside-down photos upright, from the direction of the text.
+3. Estimates the DPI from the size of the letters. iPhones always write 72 dpi, which would throw the processing off.
+4. Runs Aglaïa: splitting the two pages, straightening, curve correction, black and white, OCR.
+5. Lists the photos with a page missing from the book.
 
-## Limites
+## Limits
 
-- Les pages suivent l'ordre alphabétique des noms de fichiers. Renomme les photos si la série passe de `IMG_9999` à `IMG_0001`, ou si les numéros n'ont pas la même longueur (`10.jpg` passe avant `2.jpg`).
-- **Illustrations** : Aglaïa repère les pages par leur texte. Une illustration pleine page ou une page blanche est donc absente du livre, même avec `--color`. Le script affiche les photos concernées à la fin. Une illustration qui dépasse de la zone de texte peut aussi être rognée.
-- Les réglages ont été vérifiés sur des pages générées par ordinateur, pas encore sur de vraies photos.
+- **Full-page illustrations and blank pages**: Aglaïa finds pages by their text, so these are missing from the book, even
+  with `--color`. The command lists the photos concerned at the end. An illustration that extends beyond the text area
+  can also be cropped.
+- **Page order**: this is the alphabetical order of the files. Rename the photos if the series goes from `IMG_9999` to
+  `IMG_0001`, or if the numbers have different lengths (`10.jpg` comes before `2.jpg`).
+- **Photos with very little text**: their orientation cannot be checked. They are left as they are, and their names are
+  displayed.
 
-## Développement
+## Troubleshooting
+
+**Broken letters, smudges or distorted pages**: this is usually the DPI. It is displayed at the start, and the estimate is
+accurate to about 20%. Run again with the size of the book:
+
+```bash
+uv run scan-book ~/Downloads/my-book --lang en-US --format a5 --force
+```
+
+**"Ce livre existe déjà"** (this book already exists): add `--force` to rebuild it, or `--name` to create another one.
+
+## Development
 
 ```bash
 uv run pytest
 uv run ruff check --fix && uv run ruff format
-cp docs/git_hooks/* .git/hooks/     # nécessite Node.js
+cp docs/git_hooks/* .git/hooks/     # commit message checks, requires Node.js
 ```
 
-Règles du projet : [`AGENTS.md`](AGENTS.md).
+The project rules are in [AGENTS.md](AGENTS.md).
 
-Aglaïa est distribué sous licence PolyForm Shield 1.0.0.
+Aglaïa is a separate project, installed as a dependency and distributed under the
+[PolyForm Shield 1.0.0](https://polyformproject.org/licenses/shield/1.0.0/) license.

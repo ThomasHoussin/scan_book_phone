@@ -4,7 +4,7 @@
 
 `scan-book` turns a folder of iPhone photos of a book into a searchable PDF and a Markdown file, on a Mac, with one command. It prepares the photos, then hands them to [Aglaïa](https://github.com/yb85/aglaia), which splits, straightens, dewarps, binarizes and OCRs the pages.
 
-User documentation: [`README.md`](README.md) (in French). The user-facing messages of the script are in French; code, comments and agent instructions are in English.
+User documentation: [`README.md`](README.md) in English and [`README.fr.md`](README.fr.md) in French. The user-facing messages of the script are in French; code, comments and agent instructions are in English.
 
 ## Tech Stack
 
@@ -109,5 +109,5 @@ Git hooks:
 
 ### Documentation
 
-- Update [`README.md`](README.md) when an option, a default, a limit or a setup step changes.
+- Update both [`README.md`](README.md) and [`README.fr.md`](README.fr.md) when an option, a default, a limit or a setup step changes. They say the same thing.
 - This file states rules and points to code; do not copy lists that can drift. Every path or command cited must exist.
