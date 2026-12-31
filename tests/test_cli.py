@@ -582,7 +582,7 @@ def test_aglaia_receives_the_book_settings(tools, photos_dir):
     assert "--ocr" not in tools.command
     assert tools.option("--project-name") == "vol. 2"
     book = tools.books_dir / "vol. 2"
-    assert sorted(path.name for path in book.iterdir()) == ["vol. 2.agl", "vol. 2.pdf"]
+    assert sorted(path.name for path in book.iterdir()) == ["vol. 2.pdf"]
 
 
 def test_defaults_are_the_folder_name_and_black_and_white(tools, tmp_path):
@@ -663,8 +663,7 @@ def test_first_run_without_network_is_a_clear_error(tmp_path, monkeypatch):
 def old_book(tools) -> dict[Path, bytes]:
     folder = tools.books_dir / "vol. 2"
     folder.mkdir(parents=True)
-    for suffix in [".agl", ".agl-wal", ".agl-shm", ".pdf"]:
-        (folder / f"vol. 2{suffix}").write_bytes(f"old {suffix}".encode())
+    (folder / "vol. 2.pdf").write_bytes(b"old pdf")
     (folder / "notes.txt").write_bytes(b"mine")
     return read_files(folder)
 
@@ -683,18 +682,6 @@ def test_existing_book_is_refused_without_force(tools, photos_dir, old_book):
     assert read_files(tools.books_dir / "vol. 2") == old_book
 
 
-def test_exported_pdf_alone_is_protected_too(tools, photos_dir):
-    make_photo(photos_dir / "IMG_1.jpg")
-    exported = tools.books_dir / "livre" / "livre.pdf"
-    exported.parent.mkdir(parents=True)
-    exported.write_text("old")
-
-    with pytest.raises(SystemExit, match="existe déjà"):
-        cli.main([str(photos_dir), "--name", "livre"])
-
-    assert exported.read_text() == "old"
-
-
 def test_force_replaces_the_old_book_and_nothing_else(tools, photos_dir, old_book):
     make_photo(photos_dir / "IMG_1.jpg")
 
@@ -702,9 +689,8 @@ def test_force_replaces_the_old_book_and_nothing_else(tools, photos_dir, old_boo
 
     folder = tools.books_dir / "vol. 2"
     files = {path.name: content for path, content in read_files(folder).items()}
-    assert set(files) == {"vol. 2.agl", "vol. 2.pdf", "notes.txt"}
+    assert set(files) == {"vol. 2.pdf", "notes.txt"}
     assert files["vol. 2.pdf"] == b"new pdf"
-    assert files["vol. 2.agl"].startswith(b"SQLite format 3")
     assert files["notes.txt"] == b"mine"
 
 

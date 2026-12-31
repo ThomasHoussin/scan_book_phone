@@ -404,8 +404,8 @@ def main(argv: list[str] | None = None) -> int:
     name = safe_project_name(args.name or args.photos.resolve().name)
     book_dir = BOOKS_DIR / name
     # Path.with_suffix would cut a name such as "vol. 2".
-    project, pdf = (book_dir / f"{name}{ext}" for ext in (".agl", ".pdf"))
-    if not args.force and any(path.exists() for path in (project, pdf)):
+    pdf = book_dir / f"{name}.pdf"
+    if not args.force and pdf.exists():
         raise SystemExit(f"Ce livre existe déjà : {book_dir}\nAjoute --force pour le refaire.")
 
     configure_aglaia()
@@ -420,24 +420,20 @@ def main(argv: list[str] | None = None) -> int:
             if not args.color:
                 dark_pages = find_dark_pages(images)
         profile_file = write_profile(profile, args.color, work_dir)
-        # Built apart, then moved: a failed run leaves an existing book untouched, and Aglaïa
-        # never appends to an old project, which would duplicate every page.
+        # Built apart, then moved: a failed run leaves an existing book untouched. The project is
+        # not kept: 2 GB for 160 pages, only useful to touch up pages in Aglaïa.
         build_dir = work_dir / "livre"
         code = run_aglaia(images, profile_file, dpi, build_dir / name)
-        built = [build_dir / path.name for path in (project, pdf)]
-        if dark_pages and built[0].exists():
-            code = redo_in_color(built[0], profile_file, dark_pages)
-        if not all(path.exists() for path in built):
+        project, built_pdf = build_dir / f"{name}.agl", build_dir / pdf.name
+        if dark_pages and project.exists():
+            code = redo_in_color(project, profile_file, dark_pages)
+        if not built_pdf.exists():
             raise SystemExit(
                 f"\nAglaïa n'a pas produit le livre (code {code}), voir les messages ci-dessus."
             )
-        incomplete = photos_missing_pages(built[0], profile)
+        incomplete = photos_missing_pages(project, profile)
         book_dir.mkdir(parents=True, exist_ok=True)
-        # Left by a crash of the old project: SQLite would replay them into the new one.
-        for suffix in ("-wal", "-shm"):
-            (book_dir / f"{project.name}{suffix}").unlink(missing_ok=True)
-        for path in built:
-            shutil.move(path, book_dir / path.name)
+        shutil.move(built_pdf, pdf)
 
     print(f"\nLivre prêt :\n  {pdf}")
     if incomplete:

@@ -45,13 +45,13 @@ uv run ruff format             # Format
 - **A page with a dark area stays in colour**: black and white loses white text on black, whatever the thresholds. Aglaïa can only skip a step on a page already in a project, hence the second run in `redo_in_color()`.
 - **The processing runs in a subprocess** (`python -m aglaia run`), called with a list of arguments and never through a shell.
 - **DPI is the master parameter**: every Aglaïa step measures in millimetres. iPhone photos carry a meaningless 72 dpi tag, so always pass `force:N`.
-- **A book is built in a temporary directory, then moved to `livres/`**: a failed run must leave an existing book untouched.
+- **A book is built in a temporary directory, then moved to `livres/`**: a failed run must leave an existing book untouched. Only the PDF is kept: the `.agl` project takes about 2 GB for 160 pages.
 - **Profiles are derived, not copied**: a variant of an Aglaïa profile is generated at run time from the bundled YAML.
 
 ## Data Safety
 
 - Never modify, move or delete the user's original photos. Every conversion or rotation writes a copy to a temporary directory.
-- Never delete or replace a generated book unless the user passed `--force`: the `.agl` project can hold hand-made corrections.
+- Never delete or replace a generated book unless the user passed `--force`.
 - Never commit photos, scans or generated books: they are private and may be under copyright.
 - Everything runs on the Mac. Do not enable a cloud OCR engine (`mistral_cloud`, OpenAI endpoint) without the user's explicit agreement: it uploads the pages and is billed.
 

@@ -50,12 +50,7 @@ uv run scan-book ~/Downloads/mon-livre
 Le premier lancement est plus long : il installe les dépendances (environ 400 Mo) et télécharge le modèle de détection
 des pages (environ 5 Mo). Tout reste dans le dossier du projet.
 
-**5. Ouvrir le résultat**, dans `livres/mon-livre/` :
-
-| Fichier | Contenu |
-|---|---|
-| `mon-livre.pdf` | Les pages redressées, en images |
-| `mon-livre.agl` | Le projet Aglaïa, avec toutes les étapes du traitement |
+**5. Ouvrir le résultat** : `livres/mon-livre/mon-livre.pdf`, les pages redressées en images.
 
 Les photos d'origine ne sont jamais modifiées.
 
@@ -68,7 +63,7 @@ Les photos d'origine ne sont jamais modifiées.
 | `--profile book_flat_x2` | Type de photos, voir ci-dessous |
 | `--format a5` | Format d'une page : `a4`, `a5` ou `poche` |
 | `--dpi 300` | Résolution réelle des photos, si elle est connue |
-| `--force` | Refaire de zéro un livre existant ; les corrections faites à la main dans Aglaïa sont perdues |
+| `--force` | Refaire de zéro un livre existant |
 
 Sans `--profile`, le profil est choisi d'après la forme des photos. Il est affiché au début.
 

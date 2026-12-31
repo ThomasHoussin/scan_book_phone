@@ -52,12 +52,7 @@ uv run scan-book ~/Downloads/my-book
 The first run takes longer: it installs the dependencies (about 400 MB) and downloads the page detection model (about
 5 MB). Everything stays in the project folder.
 
-**5. Open the result**, in `livres/my-book/`:
-
-| File | Content |
-|---|---|
-| `my-book.pdf` | The straightened pages, as images |
-| `my-book.agl` | The Aglaïa project, with every processing step |
+**5. Open the result**: `livres/my-book/my-book.pdf`, the straightened pages as images.
 
 The original photos are never modified.
 
@@ -70,7 +65,7 @@ The original photos are never modified.
 | `--profile book_flat_x2` | Type of photos, see below |
 | `--format a5` | Size of one page: `a4`, `a5` or `poche` (French paperback, 110 × 178 mm) |
 | `--dpi 300` | True resolution of the photos, if known |
-| `--force` | Rebuild an existing book from scratch; corrections made by hand in Aglaïa are lost |
+| `--force` | Rebuild an existing book from scratch |
 
 Without `--profile`, the profile is chosen from the shape of the photos. It is displayed at the start.
 
