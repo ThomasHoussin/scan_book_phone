@@ -2,15 +2,15 @@
 
 **English** | [Français](README.fr.md)
 
-Photograph a book with an iPhone, run one command on a Mac, get a searchable PDF and the text in Markdown.
+Photograph a book with an iPhone, run one command on a Mac, get a clean PDF.
 
 The page processing is done by [Aglaïa](https://github.com/yb85/aglaia). This project adds what is missing to start from
 iPhone photos: HEIC conversion, turning photos upright, choosing the DPI, and automatic setup.
 
 Everything runs on the Mac: no photo is sent online.
 
-> **Project status**: the whole chain works on computer-generated pages. It has not been tried on photos of a real book
-> yet.
+> **Project status**: tried on 9 photos of a real book, one page per photo. Two-page photos have only been tried on
+> computer-generated images.
 
 The command prints its messages in French.
 
@@ -30,7 +30,12 @@ cd scan_book_phone
 
 **2. Photograph the book**
 
-Open book, two pages per photo, in order. The iPhone's default HEIC format is fine.
+In order, and the same way for the whole book. The iPhone's default HEIC format is fine.
+
+- **Small book**: open book, two pages per photo, phone held sideways (landscape).
+- **Large book** (A4 for example): one page per photo, phone held upright (portrait).
+
+For a good photo:
 
 - The book almost fills the frame, with a small margin.
 - The light is even, with no phone shadow or glare.
@@ -41,7 +46,7 @@ Open book, two pages per photo, in order. The iPhone's default HEIC format is fi
 **4. Run the command**
 
 ```bash
-uv run scan-book ~/Downloads/my-book --lang en-US
+uv run scan-book ~/Downloads/my-book
 ```
 
 The first run takes longer: it installs the dependencies (about 400 MB) and downloads the page detection model (about
@@ -51,8 +56,7 @@ The first run takes longer: it installs the dependencies (about 400 MB) and down
 
 | File | Content |
 |---|---|
-| `my-book.pdf` | The straightened pages, with searchable text |
-| `my-book.md` | The text alone |
+| `my-book.pdf` | The straightened pages, as images |
 | `my-book.agl` | The Aglaïa project, with every processing step |
 
 The original photos are never modified.
@@ -63,35 +67,45 @@ The original photos are never modified.
 |---|---|
 | `--color` | Keep colour (black and white by default) |
 | `--name "My book"` | Book name (folder name by default) |
-| `--lang fr-FR+en-US` | Language(s) of the text (`fr-FR` by default) |
 | `--profile book_flat_x2` | Type of photos, see below |
 | `--format a5` | Size of one page: `a4`, `a5` or `poche` (French paperback, 110 × 178 mm) |
 | `--dpi 300` | True resolution of the photos, if known |
 | `--force` | Rebuild an existing book from scratch; corrections made by hand in Aglaïa are lost |
 
-Choose the profile that matches the photos:
+Without `--profile`, the profile is chosen from the shape of the photos. It is displayed at the start.
 
 | Photos | Curved pages | Flat pages |
 |---|---|---|
-| Open book, two pages per photo | `book_curved_x2` (default) | `book_flat_x2` |
-| One book page per photo | `book_curved_x1` | `book_flat_x1` |
+| Two pages per photo | `book_curved_x2` (default for landscape photos) | `book_flat_x2` |
+| One page per photo | `book_curved_x1` (default for portrait photos) | `book_flat_x1` |
 | Loose sheets | | `sheet_flat_x1` |
 
-`book_curved_joint` is another straightening method for the default case, worth trying if lines stay curved.
+`book_curved_joint` is another straightening method for two-page photos, worth trying if lines stay curved.
 
 ## What the command does
 
 1. Converts HEIC photos to JPEG, in a temporary folder.
 2. Turns sideways and upside-down photos upright, from the direction of the text.
-3. Estimates the DPI from the size of the letters. iPhones always write 72 dpi, which would throw the processing off.
-4. Runs Aglaïa: splitting the two pages, straightening, curve correction, black and white, OCR.
-5. Lists the photos with a page missing from the book.
+3. With one page per photo, crops the photo to the edges of the paper.
+4. Estimates the DPI from the size of the letters. iPhones always write 72 dpi, which would throw the processing off.
+5. Runs Aglaïa: splitting two-page photos, straightening, curve correction, black and white.
+6. Lists the photos with a page missing from the book.
 
 ## Limits
 
-- **Full-page illustrations and blank pages**: Aglaïa finds pages by their text, so these are missing from the book, even
-  with `--color`. The command lists the photos concerned at the end. An illustration that extends beyond the text area
-  can also be cropped.
+- **No text**: the PDF holds images only. To search for words in it, run it through an OCR tool.
+- **Two-page photos**: Aglaïa finds pages by their text. Full-page illustrations and blank pages are missing from the
+  book, and decorative borders and page numbers can be cut. The photos with a missing page are listed at the end. With one
+  page per photo, the whole page is kept.
+- **Page edges not found** (page filling the whole photo, background of the same colour): the photo is kept whole, and its
+  name is displayed. If it was tilted by more than 5°, the page can stay crooked. Leave the table visible all around the
+  page: without it, a printed frame can be taken for the edge of the paper, and the rest is cut.
+- **Dark pages in black and white** (cover, white text on black): with one page per photo, they are inverted to keep the
+  text readable, and their names are displayed. A dark illustration then looks like a negative. With two pages per photo,
+  their text can be lost. Use `--color` to keep them as they are.
+- **Blank page in black and white**: it can fill up with small dots.
+- **Strongly curved page**: what is printed less than 5 mm from the edge of the paper can be cut.
+- **Fingers**: those holding the page stay visible.
 - **Page order**: this is the alphabetical order of the files. Rename the photos if the series goes from `IMG_9999` to
   `IMG_0001`, or if the numbers have different lengths (`10.jpg` comes before `2.jpg`).
 - **Photos with very little text**: their orientation cannot be checked. They are left as they are, and their names are
@@ -103,7 +117,7 @@ Choose the profile that matches the photos:
 accurate to about 20%. Run again with the size of the book:
 
 ```bash
-uv run scan-book ~/Downloads/my-book --lang en-US --format a5 --force
+uv run scan-book ~/Downloads/my-book --format a5 --force
 ```
 
 **"Ce livre existe déjà"** (this book already exists): add `--force` to rebuild it, or `--name` to create another one.

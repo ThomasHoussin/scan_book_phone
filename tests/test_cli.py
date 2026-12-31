@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 import yaml
+from PIL import Image
 
 from scan_book import cli
 
@@ -19,6 +20,26 @@ def make_photo(path: Path, grey: int = 128, width: int = 60, height: int = 40) -
     """A plain grey photo. A .HEIC one holds PNG data, which only the fake sips reads."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(cv2.imencode(".png", np.full((height, width), grey, np.uint8))[1].tobytes())
+    return path
+
+
+def make_exif_photo(path: Path, orientation: int, width: int, height: int) -> Path:
+    """A JPEG stored as width x height, with the EXIF orientation an iPhone would record."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    Image.new("L", (width, height), 128).save(path, exif=exif)
+    return path
+
+
+def make_text_photo(path: Path, letter_height: int) -> Path:
+    """A 900 x 1200 page full of black marks, as tall as the lowercase letters of a book."""
+    page = np.full((1200, 900), 255, np.uint8)
+    for y in range(30, 1140, 40):
+        for x in range(30, 850, 20):
+            page[y : y + letter_height, x : x + 8] = 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), page)
     return path
 
 
@@ -51,7 +72,6 @@ class FakeTools:
         folder, name = Path(self.option("--parent-dir")), self.option("--project-name")
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{name}.pdf").write_text("new pdf")
-        (folder / f"{name}.md").write_text("new md")
         # The columns of Aglaïa's schema that scan-book reads.
         connection = sqlite3.connect(folder / f"{name}.agl")
         connection.execute("CREATE TABLE scans (id INTEGER, idx INTEGER, source_ref TEXT)")
@@ -83,6 +103,7 @@ def tools(tmp_path, monkeypatch) -> FakeTools:
     monkeypatch.setattr(cli, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(cli, "configure_aglaia", lambda: None)
     monkeypatch.setattr(cli, "text_line_angles", lambda image: [0.0] * 3)
+    monkeypatch.setattr(cli, "page_corners", lambda image: None)
     monkeypatch.setattr(cli.subprocess, "run", fake.run)
     return fake
 
@@ -125,6 +146,18 @@ def test_folder_without_photos_is_an_error(photos_dir):
         cli.find_photos(photos_dir)
 
 
+def test_folder_without_photos_names_the_subfolders_that_have_some(photos_dir):
+    make_photo(photos_dir / "roman" / "IMG_1.HEIC")
+    for name in ["videos/clip.mov", ".thumbs/IMG_1.jpg", "usb/._IMG_1.jpg"]:
+        make_photo(photos_dir / name)
+
+    with pytest.raises(SystemExit) as error:
+        cli.find_photos(photos_dir)
+
+    hints = [line for line in str(error.value).splitlines() if "Il y en a dans" in line]
+    assert hints == [f"Il y en a dans : {photos_dir / 'roman'}"]
+
+
 def test_two_photos_with_the_same_stem_are_an_error_naming_only_them(photos_dir):
     for name in ["IMG_1.HEIC", "img_1.jpg", "IMG_2.HEIC"]:
         make_photo(photos_dir / name)
@@ -137,6 +170,97 @@ def test_two_photos_with_the_same_stem_are_an_error_naming_only_them(photos_dir)
     assert "IMG_2" not in str(error.value)
 
 
+# Profile
+
+
+LANDSCAPE, PORTRAIT = (60, 40), (40, 60)
+
+
+@pytest.mark.parametrize(
+    ("sizes", "profile"),
+    [
+        ([PORTRAIT, PORTRAIT, LANDSCAPE], "book_curved_x1"),
+        ([PORTRAIT, LANDSCAPE], "book_curved_x2"),
+        ([PORTRAIT, LANDSCAPE, LANDSCAPE], "book_curved_x2"),
+    ],
+)
+def test_one_page_profile_needs_a_majority_of_portrait_photos(tmp_path, sizes, profile):
+    photos = [
+        make_photo(tmp_path / f"IMG_{i}.png", width=width, height=height)
+        for i, (width, height) in enumerate(sizes)
+    ]
+
+    assert cli.choose_profile(photos, None) == profile
+
+
+@pytest.mark.parametrize(
+    ("orientation", "stored", "profile"),
+    [
+        (6, LANDSCAPE, "book_curved_x1"),
+        (8, PORTRAIT, "book_curved_x2"),
+        (3, PORTRAIT, "book_curved_x1"),  # a half turn: still portrait
+    ],
+)
+def test_profile_follows_the_photo_as_displayed(tmp_path, orientation, stored, profile):
+    photo = make_exif_photo(tmp_path / "IMG_1.jpg", orientation, *stored)
+
+    assert cli.choose_profile([photo], None) == profile
+
+
+def test_requested_profile_wins_over_the_shape_of_the_photos(tmp_path):
+    photo = make_photo(tmp_path / "IMG_1.png", width=40, height=60)
+
+    assert cli.choose_profile([photo], "book_flat_x2") == "book_flat_x2"
+
+
+def test_profile_is_chosen_after_the_photos_are_turned_upright(tools, photos_dir, monkeypatch):
+    make_photo(photos_dir / "IMG_1.jpg", width=60, height=40)
+    monkeypatch.setattr(cli, "text_line_angles", lambda image: [90.0] * 3)
+
+    cli.main([str(photos_dir)])
+
+    assert tools.profile["name"] == "book_curved_x1"
+
+
+@pytest.mark.parametrize("name", ["book_curved_x1", "sheet_flat_x1", "book_curved_x2"])
+@pytest.mark.parametrize("color", [False, True])
+def test_written_profile_changes_only_the_color_and_single_page_steps(tmp_path, name, color):
+    expected = yaml.safe_load(cli.bundled_profile(name).read_text(encoding="utf-8"))
+    if name.endswith("_x1"):
+        # The photo is cropped to the paper already.
+        expected["pipeline"] = [
+            step for step in expected["pipeline"] if step["processor"] != "PageDetector"
+        ]
+    for step in expected["pipeline"]:
+        if step["processor"] == "SkewFinder" and name.endswith("_x1"):
+            step["options"]["max_angle"] = 5
+        if step["processor"] == "Binarizer" and color:
+            step["options"] = {"method": "none"}
+
+    path = cli.write_profile(name, color, tmp_path)
+
+    assert path.parent == tmp_path
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == expected
+
+
+@pytest.mark.parametrize("name", ["book_curved_x1", "book_flat_x1", "sheet_flat_x1"])
+def test_aglaia_accepts_a_profile_without_page_detection(tmp_path, monkeypatch, name):
+    # Aglaïa refuses a profile when a step needs data that no earlier step provides.
+    for variable in ("AGLAIA_APP_DATA_DIR", "AGLAIA_LOG_DIR", "AGLAIA_CACHE_DIR"):
+        monkeypatch.setenv(variable, str(tmp_path / "state"))
+    from aglaia.workers import Initializer
+
+    # The real chain starts processes: keep only the configured steps it is given.
+    monkeypatch.setattr(Initializer, "IntegratedProcessingChain", lambda steps, *_, **__: steps)
+    profile = cli.write_profile(name, False, tmp_path)
+    args = SimpleNamespace(pipeline=profile, debug=False, options={}, workers=1)
+
+    steps = Initializer.create_processing_chain(args, None, db_path="unused")
+
+    written = yaml.safe_load(profile.read_text(encoding="utf-8"))["pipeline"]
+    assert [step.processor_name for step in steps] == [step["processor"] for step in written]
+
+
 # DPI
 
 
@@ -147,50 +271,91 @@ def iphone_photo(tmp_path_factory) -> Path:
 
 def set_estimate(monkeypatch, dpi: float, confidence: float) -> None:
     estimate = SimpleNamespace(dpi=dpi, confidence=confidence)
-    monkeypatch.setattr("aglaia.workers.pdf_dpi.estimate_pages", lambda *_: estimate)
+    monkeypatch.setattr(cli, "estimate_dpi", lambda images: estimate)
 
 
 @pytest.mark.parametrize(
-    ("options", "dpi"),
+    ("profile", "options", "dpi"),
     [
         # 25.4 * 0.85 * min(5712 / book width, 4284 / book height)
-        (["--format", "a4"], 293.6),
-        (["--format", "a5"], 416.6),
-        (["--format", "poche", "--profile", "book_curved_joint"], 519.6),
-        (["--format", "a4", "--profile", "book_curved_x1"], 311.4),
-        (["--dpi", "350"], 350),
+        ("book_curved_x2", {"page_format": "a4"}, 293.6),
+        ("book_curved_x2", {"page_format": "a5"}, 416.6),
+        ("book_curved_joint", {"page_format": "poche"}, 519.6),
+        ("book_curved_x1", {"page_format": "a4"}, 311.4),
+        ("book_curved_x2", {"dpi": 350}, 350),
     ],
 )
-def test_dpi_and_format_options_win_over_a_confident_estimate(
-    iphone_photo, monkeypatch, options, dpi
+def test_dpi_and_format_win_over_a_confident_estimate(
+    iphone_photo, monkeypatch, profile, options, dpi
 ):
     set_estimate(monkeypatch, dpi=222, confidence=1.0)
-    args = cli.parse_args([str(iphone_photo.parent), *options])
 
-    assert cli.choose_dpi([iphone_photo], args) == pytest.approx(dpi, abs=0.1)
+    assert cli.choose_dpi([iphone_photo], profile, **options) == pytest.approx(dpi, abs=0.1)
 
 
-def test_format_uses_the_width_of_a_portrait_photo_of_an_open_book(tmp_path):
-    photo = make_photo(tmp_path / "IMG_1.png", width=3024, height=4032)
-    args = cli.parse_args([str(tmp_path), "--format", "a4"])
+@pytest.mark.parametrize(("orientation", "stored"), [(1, (3024, 4032)), (6, (4032, 3024))])
+def test_format_uses_the_displayed_width_of_a_portrait_photo_of_an_open_book(
+    tmp_path, orientation, stored
+):
+    photo = make_exif_photo(tmp_path / "IMG_1.jpg", orientation, *stored)
 
     # 3024 px cover the 420 mm of the spread: 25.4 * 0.85 * 3024 / 420
-    assert cli.choose_dpi([photo], args) == pytest.approx(155.4, abs=0.1)
+    dpi = cli.choose_dpi([photo], "book_curved_x2", page_format="a4")
+    assert dpi == pytest.approx(155.4, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    ("option", "dpi"), [("--dpi=350", "force:350"), ("--format=a5", "force:4")]
+)
+def test_scale_options_reach_aglaia(tools, photos_dir, option, dpi):
+    make_photo(photos_dir / "IMG_1.jpg")  # 60 x 40: 25.4 * 0.85 * 40 / 210 = 4.1 for A5
+
+    cli.main([str(photos_dir), option])
+
+    assert tools.option("--input-dpi") == dpi
 
 
 @pytest.mark.parametrize(("confidence", "dpi"), [(0.3, 222), (0.29, 293.6)])
 def test_estimate_is_used_only_from_a_confidence_of_0_3(iphone_photo, monkeypatch, confidence, dpi):
     set_estimate(monkeypatch, dpi=222, confidence=confidence)
-    args = cli.parse_args([str(iphone_photo.parent)])
 
-    assert cli.choose_dpi([iphone_photo], args) == pytest.approx(dpi, abs=0.1)
+    assert cli.choose_dpi([iphone_photo], "book_curved_x2") == pytest.approx(dpi, abs=0.1)
 
 
 def test_a4_is_assumed_when_no_page_can_be_estimated(iphone_photo):
-    # A blank photo: Aglaïa's real estimator finds no text and returns None.
-    args = cli.parse_args([str(iphone_photo.parent)])
+    # A blank photo: Aglaïa's real estimator finds no text.
+    assert cli.choose_dpi([iphone_photo], "book_curved_x2") == pytest.approx(293.6, abs=0.1)
 
-    assert cli.choose_dpi([iphone_photo], args) == pytest.approx(293.6, abs=0.1)
+
+# Lowercase letters are 0.0718 inch tall (11 pt text, x-height of 0.47 em), so on a photo 1200 px
+# long, letters of N px mean that it covers 1200 / N * 0.0718 * 25.4 = 2188 / N mm.
+@pytest.mark.parametrize(
+    ("letter_height", "kept"),
+    [
+        (3, False),  # 729 mm
+        (4, True),  # 547 mm
+        (20, True),  # 109 mm
+        (24, False),  # 91 mm
+    ],
+)
+def test_reading_is_kept_only_if_the_photo_covers_100_to_700_mm(tmp_path, letter_height, kept):
+    odd = make_text_photo(tmp_path / "IMG_2.png", letter_height)
+    good = make_text_photo(tmp_path / "IMG_1.png", 10)
+
+    readings = [reading.xheight_px for reading in cli.estimate_dpi([good, odd]).per_page]
+
+    assert readings == ([letter_height, 10] if kept else [10])
+
+
+def test_estimate_looks_past_bad_readings_until_it_has_five_good_ones(tmp_path):
+    # Read from the middle outwards: 5, 6, 4, 7, 3, 8, 2, 9, then 1, 10, 0.
+    heights = {5: 24, 6: 24, 4: 24, 7: 10, 3: 10, 8: 10, 2: 10, 9: 10, 1: 20, 10: 20, 0: 20}
+    photos = [make_text_photo(tmp_path / f"IMG_{i}.png", heights[i]) for i in range(11)]
+
+    estimate = cli.estimate_dpi(photos)
+
+    assert [reading.xheight_px for reading in estimate.per_page] == [10] * 5
+    assert estimate.dpi == pytest.approx(10 / (0.47 * 11 / 72), abs=0.1)
 
 
 @pytest.mark.parametrize("options", [["--dpi", "0.4"], ["--dpi", "nan"], ["--dpi=-300"]])
@@ -276,45 +441,99 @@ def test_incomplete_heic_conversion_stops_before_aglaia_and_names_the_photo(tool
     assert tools.command is None
 
 
+def test_single_pages_are_cropped_after_the_dpi_is_chosen(tools, photos_dir, monkeypatch, capsys):
+    for name, grey in [("IMG_1.jpg", 160), ("IMG_2.jpg", 200)]:
+        make_photo(photos_dir / name, grey, width=400, height=600)
+    before = read_files(photos_dir)
+    page = np.float32([[50, 100], [350, 100], [350, 500], [50, 500]])
+    monkeypatch.setattr(cli, "page_corners", lambda image: page if image.mean() < 180 else None)
+
+    cli.main([str(photos_dir), "--format", "a4"])
+
+    assert tools.names == ["IMG_1.jpg", "IMG_2.jpg"]
+    cropped, whole = tools.images
+    assert max(cropped.shape) < 600  # the page is 400 px high, plus its white border
+    assert cropped[cropped.shape[0] // 2, cropped.shape[1] // 2] == pytest.approx(160, abs=2)
+    assert whole.shape == (600, 400)
+    # Measured on the whole photo: 25.4 * 0.85 * 400 / 210
+    assert tools.option("--input-dpi") == "force:41"
+    assert read_files(photos_dir) == before
+    assert "photos gardées entières : IMG_2\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("edges_found", [True, False])
+def test_dark_single_pages_are_inverted_and_named(
+    tools, photos_dir, monkeypatch, capsys, edges_found
+):
+    for name, grey in [("IMG_1.jpg", 60), ("IMG_2.jpg", 200)]:
+        make_photo(photos_dir / name, grey, width=400, height=600)
+    before = read_files(photos_dir)
+    page = np.float32([[50, 100], [350, 100], [350, 500], [50, 500]]) if edges_found else None
+    monkeypatch.setattr(cli, "page_corners", lambda image: page)
+
+    cli.main([str(photos_dir)])
+
+    dark, light = tools.images
+    assert dark[dark.shape[0] // 2, dark.shape[1] // 2] == pytest.approx(195, abs=2)
+    assert light[light.shape[0] // 2, light.shape[1] // 2] == pytest.approx(200, abs=2)
+    if edges_found:
+        assert dark[2, 2] == 255  # the border added around the page stays white
+    assert read_files(photos_dir) == before
+    assert "pages sombres, inversées pour garder le texte : IMG_1\n" in capsys.readouterr().out
+
+
+def test_dark_pages_are_left_as_they_are_in_color(tools, photos_dir, capsys):
+    make_photo(photos_dir / "IMG_1.jpg", 60, width=400, height=600)
+
+    cli.main([str(photos_dir), "--color"])
+
+    assert tools.images[0].mean() == pytest.approx(60, abs=2)
+    assert "sombres" not in capsys.readouterr().out
+
+
+def test_two_page_photos_are_not_cropped(tools, photos_dir, monkeypatch):
+    photo = make_photo(photos_dir / "IMG_1.jpg", width=600, height=400)
+    page = np.float32([[50, 50], [550, 50], [550, 350], [50, 350]])
+    monkeypatch.setattr(cli, "page_corners", lambda image: page)
+
+    cli.main([str(photos_dir)])
+
+    assert str(photo.resolve()) in tools.command
+
+
 # Running Aglaïa
 
 
 def test_aglaia_receives_the_book_settings(tools, photos_dir):
     make_photo(photos_dir / "IMG_1.jpg")
 
-    cli.main([str(photos_dir), "--name", "vol. 2", "--dpi", "299.6", "--lang", "fr-FR+en-US"])
+    cli.main([str(photos_dir), "--name", "vol. 2", "--dpi", "299.6"])
 
     assert tools.option("--input-dpi") == "force:300"
-    assert tools.option("--ocr-lang") == "fr-FR+en-US"
-    assert tools.option("--export") == "pdf+md"
+    assert tools.option("--export") == "pdf"
+    assert "--ocr" not in tools.command
     assert tools.option("--project-name") == "vol. 2"
     book = tools.books_dir / "vol. 2"
-    assert sorted(path.name for path in book.iterdir()) == ["vol. 2.agl", "vol. 2.md", "vol. 2.pdf"]
+    assert sorted(path.name for path in book.iterdir()) == ["vol. 2.agl", "vol. 2.pdf"]
 
 
-def test_defaults_are_the_folder_name_french_and_the_black_and_white_double_page(tools, tmp_path):
+def test_defaults_are_the_folder_name_and_black_and_white(tools, tmp_path):
     make_photo(tmp_path / "mon-livre" / "IMG_1.jpg")
 
     cli.main([str(tmp_path / "mon-livre")])
 
     assert tools.option("--project-name") == "mon-livre"
-    assert tools.option("--ocr-lang") == "fr-FR"
-    assert tools.option("--pipeline") == str(cli.bundled_profile("book_curved_x2"))
+    binarizer = next(s for s in tools.profile["pipeline"] if s["processor"] == "Binarizer")
+    assert binarizer["options"]["method"] != "none"
 
 
-@pytest.mark.parametrize("profile", ["book_curved_x2", "sheet_flat_x1"])
-def test_color_changes_only_the_binarizer_step(tools, photos_dir, profile):
+def test_color_option_reaches_aglaia(tools, photos_dir):
     make_photo(photos_dir / "IMG_1.jpg")
-    expected = yaml.safe_load(cli.bundled_profile(profile).read_text(encoding="utf-8"))
-    binarizers = [step for step in expected["pipeline"] if step["processor"] == "Binarizer"]
-    assert len(binarizers) == 1
-    binarizers[0]["options"] = {"method": "none"}
-    # The variant is a different profile, so its name is the one other thing that differs.
-    expected["name"] = f"{profile}_color"
 
-    cli.main([str(photos_dir), "--color", "--profile", profile])
+    cli.main([str(photos_dir), "--color"])
 
-    assert tools.profile == expected
+    binarizer = next(s for s in tools.profile["pipeline"] if s["processor"] == "Binarizer")
+    assert binarizer["options"] == {"method": "none"}
 
 
 def test_partial_book_is_kept_and_the_exit_code_returned(tools, photos_dir, capsys):
@@ -341,7 +560,10 @@ def test_photos_with_missing_pages_are_named(tools, photos_dir, capsys, profile,
 
     assert cli.main([str(photos_dir), "--profile", profile]) == 0
 
-    assert f"pages absentes du livre pour : {named}\n" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert f"pages absentes du livre pour : {named}\n" in output
+    # Only two-page profiles look for pages by their text, and so lose the blank ones.
+    assert ("Normal pour une couverture" in output) == profile.endswith("_x2")
 
 
 def test_complete_book_gives_no_warning(tools, photos_dir, capsys):
@@ -373,7 +595,7 @@ def test_first_run_without_network_is_a_clear_error(tmp_path, monkeypatch):
 def old_book(tools) -> dict[Path, bytes]:
     folder = tools.books_dir / "vol. 2"
     folder.mkdir(parents=True)
-    for suffix in [".agl", ".agl-wal", ".agl-shm", ".pdf", ".md"]:
+    for suffix in [".agl", ".agl-wal", ".agl-shm", ".pdf"]:
         (folder / f"vol. 2{suffix}").write_bytes(f"old {suffix}".encode())
     (folder / "notes.txt").write_bytes(b"mine")
     return read_files(folder)
@@ -393,10 +615,9 @@ def test_existing_book_is_refused_without_force(tools, photos_dir, old_book):
     assert read_files(tools.books_dir / "vol. 2") == old_book
 
 
-@pytest.mark.parametrize("suffix", [".pdf", ".md"])
-def test_exported_file_alone_is_protected_too(tools, photos_dir, suffix):
+def test_exported_pdf_alone_is_protected_too(tools, photos_dir):
     make_photo(photos_dir / "IMG_1.jpg")
-    exported = tools.books_dir / "livre" / f"livre{suffix}"
+    exported = tools.books_dir / "livre" / "livre.pdf"
     exported.parent.mkdir(parents=True)
     exported.write_text("old")
 
@@ -413,9 +634,8 @@ def test_force_replaces_the_old_book_and_nothing_else(tools, photos_dir, old_boo
 
     folder = tools.books_dir / "vol. 2"
     files = {path.name: content for path, content in read_files(folder).items()}
-    assert set(files) == {"vol. 2.agl", "vol. 2.pdf", "vol. 2.md", "notes.txt"}
+    assert set(files) == {"vol. 2.agl", "vol. 2.pdf", "notes.txt"}
     assert files["vol. 2.pdf"] == b"new pdf"
-    assert files["vol. 2.md"] == b"new md"
     assert files["vol. 2.agl"].startswith(b"SQLite format 3")
     assert files["notes.txt"] == b"mine"
 

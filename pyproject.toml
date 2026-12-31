@@ -1,13 +1,13 @@
 [project]
 name = "scan-book-phone"
 version = "0.1.0"
-description = "Turn iPhone photos of a book into a searchable PDF and Markdown with Aglaïa"
+description = "Turn iPhone photos of a book into a clean PDF with Aglaïa"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # Exact pin: scan_book imports Aglaïa internals that carry no stability promise.
     "aglaia==1.0.2",
-    # Apple Vision OCR. The aglaia[macos] extra would also pull MLX, which we do not use.
+    # Finds the text direction and the page edges. The aglaia[macos] extra would also pull MLX, which we do not use.
     "pyobjc-framework-vision>=10.0",
     "pyyaml>=6.0",
 ]

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
+
+if TYPE_CHECKING:
+    from Vision import VNObservation, VNRequest
 
 # Same rule as the scan_book project: a few strong votes, or the photo is left alone.
 MIN_LINES = 3
@@ -21,28 +25,35 @@ _UPRIGHT_ROTATION = {
 }
 
 
+def run_vision(image: np.ndarray, request: VNRequest) -> list[VNObservation]:
+    """Run one Apple Vision request on a reduced copy of the image."""
+    import Vision
+    from Foundation import NSData
+
+    scale = min(1.0, PREVIEW_SIDE / max(image.shape[:2]))
+    preview = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    jpeg = cv2.imencode(".jpg", preview)[1].tobytes()
+    data = NSData.dataWithBytes_length_(jpeg, len(jpeg))
+    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
+    ok, error = handler.performRequests_error_([request], None)
+    if not ok:
+        raise RuntimeError(f"Apple Vision : {error}")
+    return list(request.results() or [])
+
+
 def text_line_angles(image: np.ndarray) -> list[float]:
     """Reading direction of each text line, in degrees clockwise from horizontal."""
     import objc
     import Vision
-    from Foundation import NSData
 
     height, width = image.shape[:2]
-    scale = min(1.0, PREVIEW_SIDE / max(height, width))
-    preview = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    jpeg = cv2.imencode(".jpg", preview)[1].tobytes()
     with objc.autorelease_pool():
         request = Vision.VNRecognizeTextRequest.alloc().init()
         # The fast level reports every line as horizontal, whatever the rotation.
         request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
         request.setUsesLanguageCorrection_(False)
-        data = NSData.dataWithBytes_length_(jpeg, len(jpeg))
-        handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
-        ok, error = handler.performRequests_error_([request], None)
-        if not ok:
-            raise RuntimeError(f"Apple Vision : {error}")
         angles = []
-        for line in request.results() or []:
+        for line in run_vision(image, request):
             start, end = line.topLeft(), line.topRight()
             # Vision coordinates are normalised, with y pointing up.
             dx, dy = (end.x - start.x) * width, (start.y - end.y) * height

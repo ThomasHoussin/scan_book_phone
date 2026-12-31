@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-`scan-book` turns a folder of iPhone photos of a book into a searchable PDF and a Markdown file, on a Mac, with one command. It prepares the photos, then hands them to [Aglaïa](https://github.com/yb85/aglaia), which splits, straightens, dewarps, binarizes and OCRs the pages.
+`scan-book` turns a folder of iPhone photos of a book into a clean PDF, on a Mac, with one command. It prepares the photos, then hands them to [Aglaïa](https://github.com/yb85/aglaia), which splits, straightens, dewarps and binarizes the pages.
 
 User documentation: [`README.md`](README.md) in English and [`README.fr.md`](README.fr.md) in French. The user-facing messages of the script are in French; code, comments and agent instructions are in English.
 
@@ -17,6 +17,7 @@ User documentation: [`README.md`](README.md) in English and [`README.fr.md`](REA
 
 ```text
 src/scan_book/cli.py           # The command: list photos, convert, choose DPI, run Aglaïa
+src/scan_book/page_crop.py     # Crop a photo to the edges of the page (Apple Vision)
 src/scan_book/orientation.py   # Which way up a photo is (Apple Vision)
 tests/                         # pytest
 docs/git_hooks/                # Commit message hooks, to copy into .git/hooks/
@@ -38,7 +39,9 @@ uv run ruff format             # Format
 
 - **Nothing outside the repo**: Aglaïa is a dependency in `.venv`, never a global install. The `AGLAIA_*_DIR` variables set in `configure_aglaia()` keep its models, config and logs in `.aglaia/`; they must be set before anything reads Aglaïa's config.
 - **Aglaïa is pinned to an exact version** because we import its internals (`setup_cli`, `pdf_dpi`, `app_data`, `storage`). When bumping it, check each of these imports and make a real book before committing.
-- **Aglaïa does the page processing**: do not reimplement a step it already has. This project only covers what it lacks for iPhone photos (HEIC, wrong orientation, wrong DPI tag, first-run setup).
+- **Aglaïa does the page processing**: do not reimplement a step it already has. This project only covers what it lacks for iPhone photos (HEIC, wrong orientation, cropping to the paper, wrong DPI tag, first-run setup).
+- **No text extraction**: the PDF holds images only. The text is extracted by a separate, tested pipeline; a second, poorer text layer would mislead tools that reuse the text found in a PDF.
+- **A photo of a single page is cropped to the paper, and Aglaïa's `PageDetector` step is removed**: that step finds a page by its text and cuts the borders, page numbers and illustrations around it.
 - **The processing runs in a subprocess** (`python -m aglaia run`), called with a list of arguments and never through a shell.
 - **DPI is the master parameter**: every Aglaïa step measures in millimetres. iPhone photos carry a meaningless 72 dpi tag, so always pass `force:N`.
 - **A book is built in a temporary directory, then moved to `livres/`**: a failed run must leave an existing book untouched.
