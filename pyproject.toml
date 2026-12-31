@@ -1,0 +1,37 @@
+[project]
+name = "scan-book-phone"
+version = "0.1.0"
+description = "Turn iPhone photos of a book into a searchable PDF and Markdown with Aglaïa"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Exact pin: scan_book imports Aglaïa internals that carry no stability promise.
+    "aglaia==1.0.2",
+    # Apple Vision OCR. The aglaia[macos] extra would also pull MLX, which we do not use.
+    "pyobjc-framework-vision>=10.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+scan-book = "scan_book.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scan_book"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+# French messages legitimately use typographic characters.
+ignore = ["RUF001", "RUF002", "RUF003"]
